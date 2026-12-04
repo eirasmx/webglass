@@ -4,6 +4,14 @@ All notable changes to WebGlass are documented here.
 
 ---
 
+## [Unreleased] (2026-12-04)
+
+### ✨ Added
+
+- Button example in `examples/button.html` showing small, default, and large glass buttons
+
+---
+
 ## [1.0.0] — 2026-05-09 🎉
 
 ### Initial release

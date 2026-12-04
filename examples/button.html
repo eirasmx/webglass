@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebGlass Buttons</title>
+  <style>
+    :root {
+      --wg-render: true;
+      --wg-refraction: 1.5;
+      --wg-bezel: 0.3;
+      --wg-blur: 4;
+      --wg-light-angle: -55;
+      --color-button-text: #1a1a2e;
+      --color-button-border: rgba(255, 255, 255, 0.4);
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 24px;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #a8c8f0, #f0c8a8);
+      font-family: "Figtree", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+
+    .glass-button {
+      border: 1px solid var(--color-button-border);
+      background: transparent;
+      color: var(--color-button-text);
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .glass-button-small {
+      padding: 8px 18px;
+      border-radius: 10px;
+      font-size: 0.8125rem;
+    }
+
+    .glass-button-default {
+      padding: 12px 28px;
+      border-radius: 14px;
+      font-size: 0.9375rem;
+    }
+
+    .glass-button-large {
+      padding: 18px 40px;
+      border-radius: 20px;
+      font-size: 1.125rem;
+    }
+  </style>
+</head>
+<body>
+  <button type="button" class="glass glass-button glass-button-small">Small</button>
+  <button type="button" class="glass glass-button glass-button-default">Default</button>
+  <button type="button" class="glass glass-button glass-button-large">Large</button>
+  <script src="../src/webglass.js"></script>
+</body>
+</html>
