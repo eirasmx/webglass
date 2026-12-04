@@ -1,0 +1,245 @@
+# cortex-run-version: 5
+name: Cortex run
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: The shell command to run from the repository root
+        required: true
+      runner:
+        description: The machine to run on. Linux unless the command needs Windows or macOS
+        required: false
+        default: ubuntu-latest
+        type: choice
+        options:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  run:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    env:
+      DISPLAY: ":99"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # ubuntu-latest no longer ships ImageMagick, and cortex-shot needs its convert and import tools, so it is installed here when missing.
+      # Gives the command a cortex-shot helper. Each shot is committed to a side branch named cortex-shots/run-<run id>,
+      # which Cortex reads while the run is going. Side branches of runs that have ended are removed here.
+      # Linux shoots with Chrome, Xvfb and ImageMagick. Windows and macOS have their own step below.
+      - name: Prepare screenshots
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v convert > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick; }
+          mkdir -p "$RUNNER_TEMP/cortex-bin"
+          cat > "$RUNNER_TEMP/cortex-bin/cortex-shot" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          usage="usage: cortex-shot page URL [label] | cortex-shot desktop [label]"
+          mode="${1:-}"
+          case "$mode" in
+            page) url="${2:?$usage}"; label="${3:-page}" ;;
+            desktop) label="${2:-desktop}" ;;
+            *) echo "$usage" >&2; exit 2 ;;
+          esac
+          label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)"
+          work="$RUNNER_TEMP/cortex-shots"
+          mkdir -p "$work/raw"
+          raw="$work/raw/$$.png"
+          if [ "$mode" = page ]; then
+            google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --virtual-time-budget=8000 --window-size=1280,800 --screenshot="$raw" "$url" > "$work/chrome.log" 2>&1 || { cat "$work/chrome.log" >&2; exit 1; }
+          else
+            import -window root "$raw"
+          fi
+          exec 9> "$work/lock"
+          flock 9
+          if [ ! -d "$work/repo/.git" ]; then
+            git init -q "$work/repo"
+            git -C "$work/repo" config user.name "Cortex run"
+            git -C "$work/repo" config user.email "cortex-run@users.noreply.github.com"
+            git -C "$work/repo" checkout -q --orphan "$CORTEX_SHOTS_BRANCH"
+            git -C "$work/repo" remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          mkdir -p "$work/repo/shots"
+          number=$(( $(ls "$work/repo/shots" | wc -l) + 1 ))
+          file="shots/$(printf '%03d' "$number")-$label.jpg"
+          convert "$raw" -resize '1280x1280>' -quality 85 "$work/repo/$file"
+          rm -f "$raw"
+          git -C "$work/repo" add "$file"
+          git -C "$work/repo" commit -q -m "Shot $number"
+          git -C "$work/repo" push -q origin "HEAD:refs/heads/$CORTEX_SHOTS_BRANCH"
+          echo "Shot $number saved as $file"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/cortex-bin/cortex-shot"
+          echo "$RUNNER_TEMP/cortex-bin" >> "$GITHUB_PATH"
+          nohup Xvfb :99 -screen 0 1280x800x24 > /dev/null 2>&1 &
+
+          for ref in $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/cortex-shots/" --jq '.[].ref'); do
+            old_run_id="${ref##*run-}"
+            [ "$old_run_id" = "$GITHUB_RUN_ID" ] && continue
+            status="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$old_run_id" --jq .status 2> /dev/null || echo completed)"
+            [ "$status" = completed ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/$ref" || true
+          done
+
+      # Windows and macOS get the same cortex-shot, written in Node, which both machines have. A page is shot with the Chrome they ship with.
+      # The desktop shot uses PowerShell on Windows and screencapture on macOS, which macOS may refuse without screen recording permission.
+      - name: Prepare screenshots (Windows and macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/cortex-bin"
+          cat > "$RUNNER_TEMP/cortex-bin/cortex-shot.js" <<'NODESCRIPT'
+          #!/usr/bin/env node
+          // cortex-shot for Windows and macOS: page URL [label] | desktop [label]. Same result as the Linux helper: a JPEG committed to the run's side branch.
+          const fs = require("fs")
+          const os = require("os")
+          const path = require("path")
+          const { execFileSync } = require("child_process")
+
+          const usage = "usage: cortex-shot page URL [label] | cortex-shot desktop [label]"
+          const [mode, arg1, arg2] = process.argv.slice(2)
+          if (mode !== "page" && mode !== "desktop") { console.error(usage); process.exit(2) }
+          const url = mode === "page" ? arg1 : null
+          if (mode === "page" && !url) { console.error(usage); process.exit(2) }
+          const label = String((mode === "page" ? arg2 : arg1) || mode).replace(/[^A-Za-z0-9]/g, "-").slice(0, 40)
+
+          const isWindows = process.platform === "win32"
+          const work = path.join(process.env.RUNNER_TEMP || os.tmpdir(), "cortex-shots")
+          const rawDir = path.join(work, "raw")
+          fs.mkdirSync(rawDir, { recursive: true })
+          const raw = path.join(rawDir, process.pid + ".png")
+          const run = (file, args, options) => execFileSync(file, args, { stdio: ["ignore", "pipe", "pipe"], ...options })
+          const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+          function writePowerShell(name, lines) {
+            const file = path.join(work, name)
+            fs.writeFileSync(file, lines.join("\r\n"))
+            return file
+          }
+          const powerShell = (file, ...args) => run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, ...args])
+
+          function findChrome() {
+            const candidates = isWindows
+              ? ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"]
+              : ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+            const found = candidates.find((candidate) => fs.existsSync(candidate))
+            if (!found) throw new Error("Google Chrome was not found on this machine.")
+            return found
+          }
+
+          function capture() {
+            if (mode === "page") {
+              run(findChrome(), ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--virtual-time-budget=8000", "--window-size=1280,800", "--screenshot=" + raw, url])
+            } else if (isWindows) {
+              const script = writePowerShell("capture.ps1", [
+                "param($Out)",
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing",
+                "$b = [System.Windows.Forms.SystemInformation]::VirtualScreen",
+                "$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height",
+                "$g = [System.Drawing.Graphics]::FromImage($bmp)",
+                "$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)",
+                "$bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)",
+              ])
+              powerShell(script, raw)
+            } else {
+              run("screencapture", ["-x", raw])
+            }
+          }
+
+          function toJpeg(output) {
+            if (isWindows) {
+              const script = writePowerShell("convert.ps1", [
+                "param($In, $Out)",
+                "Add-Type -AssemblyName System.Drawing",
+                "$img = [System.Drawing.Image]::FromFile($In)",
+                "$scale = [Math]::Min(1, 1280 / [Math]::Max($img.Width, $img.Height))",
+                "$w = [int]($img.Width * $scale); $h = [int]($img.Height * $scale)",
+                "$bmp = New-Object System.Drawing.Bitmap $w, $h",
+                "$g = [System.Drawing.Graphics]::FromImage($bmp)",
+                "$g.InterpolationMode = 'HighQualityBicubic'",
+                "$g.DrawImage($img, 0, 0, $w, $h)",
+                "$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'",
+                "$p = New-Object System.Drawing.Imaging.EncoderParameters 1",
+                "$p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 85L",
+                "$bmp.Save($Out, $codec, $p)",
+                "$img.Dispose()",
+              ])
+              powerShell(script, raw, output)
+            } else {
+              run("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "1280", raw, "--out", output])
+            }
+          }
+
+          function withLock(action) {
+            const lock = path.join(work, "lock")
+            for (let attempt = 0; ; attempt += 1) {
+              try { fs.mkdirSync(lock); break } catch (error) {
+                if (error.code !== "EEXIST" || attempt > 300) throw error
+                sleep(200)
+              }
+            }
+            try { return action() } finally { fs.rmdirSync(lock) }
+          }
+
+          try {
+            capture()
+            withLock(() => {
+              const repo = path.join(work, "repo")
+              const git = (...args) => run("git", ["-C", repo, ...args])
+              const branch = process.env.CORTEX_SHOTS_BRANCH
+              if (!fs.existsSync(path.join(repo, ".git"))) {
+                run("git", ["init", "-q", repo])
+                git("config", "user.name", "Cortex run")
+                git("config", "user.email", "cortex-run@users.noreply.github.com")
+                git("checkout", "-q", "--orphan", branch)
+                git("remote", "add", "origin", "https://x-access-token:" + process.env.GH_TOKEN + "@github.com/" + process.env.GITHUB_REPOSITORY + ".git")
+              }
+              const shots = path.join(repo, "shots")
+              fs.mkdirSync(shots, { recursive: true })
+              const number = fs.readdirSync(shots).length + 1
+              const file = "shots/" + String(number).padStart(3, "0") + "-" + label + ".jpg"
+              toJpeg(path.join(repo, file))
+              git("add", file)
+              git("commit", "-q", "-m", "Shot " + number)
+              git("push", "-q", "origin", "HEAD:refs/heads/" + branch)
+              console.log("Shot " + number + " saved as " + file)
+            })
+          } catch (error) {
+            console.error(String((error.stderr && error.stderr.toString()) || error.message).replaceAll(process.env.GH_TOKEN || "\0", "***"))
+            process.exit(1)
+          } finally {
+            fs.rmSync(raw, { force: true })
+          }
+          NODESCRIPT
+          printf '#!/bin/sh\nexec node "$(dirname "$0")/cortex-shot.js" "$@"\n' > "$RUNNER_TEMP/cortex-bin/cortex-shot"
+          chmod +x "$RUNNER_TEMP/cortex-bin/cortex-shot"
+          echo "$RUNNER_TEMP/cortex-bin" >> "$GITHUB_PATH"
+
+      # The command reaches the shell through an environment variable and is never written into the script text,
+      # so a command containing quotes or ${{ }} cannot change what this step does.
+      - name: Run the command
+        shell: bash
+        env:
+          CORTEX_COMMAND: ${{ inputs.command }}
+          CORTEX_SHOTS_BRANCH: cortex-shots/run-${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash -c "$CORTEX_COMMAND"
+
+      - name: Keep the artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cortex-artifacts
+          path: .cortex/artifacts/
+          if-no-files-found: ignore
