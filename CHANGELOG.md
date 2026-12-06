@@ -4,6 +4,19 @@ All notable changes to WebGlass are documented here.
 
 ---
 
+## [Unreleased] (2026-12-06)
+
+### 🐛 Fixed
+
+- **Shared filter IDs (#2):** every glass element now gets its own filter ID. Elements that shared a class, or had ids like `my box` and `my_box`, used to overwrite each other's filter. Changed `_filterId` in `src/webglass.js`.
+- **Percentage border radius (#3):** `border-radius: 50%` was read at half its real size. It now resolves against the shorter side, so a square gives a circle and a wide element gives a pill. Changed `_cornerRadius` in `src/webglass.js`.
+
+### ✨ Added
+
+- Regression tests for both fixes in `tests/regression.test.js`. Run with `npm install --no-save playwright`, `npx playwright install chromium`, then `node --test tests/regression.test.js`.
+
+---
+
 ## [1.0.0] — 2026-05-09 🎉
 
 ### Initial release
