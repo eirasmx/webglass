@@ -1,4 +1,4 @@
-# cortex-run-version: 5
+# cortex-run-version: 7
 name: Cortex run
 
 on:
@@ -17,14 +17,16 @@ on:
           - windows-latest
           - macos-latest
 
+# id-token lets a command ask GitHub for this job's identity token, which the desktop runner uses to prove to Cortex which run it belongs to.
 permissions:
   contents: write
   actions: read
+  id-token: write
 
 jobs:
   run:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
       DISPLAY: ":99"
     steps:
