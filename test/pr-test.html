@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebGlass PR Test</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      padding: 2rem;
+      background: #111;
+      color: #fff;
+    }
+    .glass {
+      width: 200px;
+      height: 200px;
+      margin: 1rem;
+      background: #eee;
+      color: #111;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.5rem;
+    }
+    .glass.test-glass {
+      --wg-render: true;
+      --wg-refraction: 1.5;
+      --wg-bezel: 0.3;
+      --wg-scale: 50;
+      --wg-blur: 15;
+      --wg-light-angle: -45;
+      --wg-specular-strength: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <h1>WebGlass PR Test</h1>
+  
+  <div class="glass test-glass">Glass Element</div>
+  <div class="glass">No Glass</div>
+  <div class="glass" style="--wg-render: true; --wg-refraction: 1.4; --wg-bezel: 0.25;">Custom</div>
+
+  <script src="src/webglass.js"></script>
+  <script>
+    // Test that WebGlass loads without errors
+    console.log('WebGlass loaded:', typeof WebGlass);
+
+    // Test API methods exist
+    const tests = [
+      'apply',
+      'configure',
+      'refresh',
+      'destroy'
+    ];
+
+    let passed = 0;
+    let failed = 0;
+
+    tests.forEach(name => {
+      if (typeof WebGlass[name] === 'function') {
+        console.log(`✓ WebGlass.${name} is a function`);
+        passed++;
+      } else {
+        console.log(`✗ WebGlass.${name} is NOT a function`);
+        failed++;
+      }
+    });
+
+    // Test that elements with .glass class are selected
+    const glasses = document.querySelectorAll('.glass');
+    console.log(`Found ${glasses.length} .glass elements`);
+
+    // Apply WebGlass to first element
+    if (glasses.length > 0) {
+      WebGlass.apply(glasses[0], { render: true });
+      console.log('✓ WebGlass.apply() executed without error');
+      passed++;
+    } else {
+      console.log('✗ No .glass elements found');
+      failed++;
+    }
+
+    // Test configure
+    WebGlass.configure({ refraction: 1.6 });
+    console.log('✓ WebGlass.configure() executed without error');
+    passed++;
+
+    // Summary
+    console.log(`\nResults: ${passed} passed, ${failed} failed`);
+    if (failed > 0) {
+      process.exit(1);
+    }
+  </script>
+</body>
+</html>

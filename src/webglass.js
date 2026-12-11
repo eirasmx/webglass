@@ -113,6 +113,7 @@
   }
 
   function _radialDisplacements(fn, bezel, refraction) {
+    
     const N = 128;
     const mags = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -363,7 +364,7 @@
   function _cornerRadius(el, W, H) {
     const raw = getComputedStyle(el).borderTopLeftRadius || '0px';
     let r = parseFloat(raw) || 0;
-    if (raw.includes('%')) r = (parseFloat(raw) / 100) * Math.min(W, H);
+    if (raw.includes('%')) r = (parseFloat(raw) / 100) * Math.min(W, H) / 2;
     return Math.min(r, Math.min(W, H) / 2);
   }
 
@@ -383,7 +384,15 @@
   let _elIdx = 0;
 
   function _filterId(el) {
-    if (!el.__wgId) el.__wgId = 'wg-' + _elIdx++;
+    if (el.__wgId) return el.__wgId;
+    let slug;
+    if (el.id) {
+      slug = el.id;
+    } else {
+      slug = Array.from(el.classList).find(c => c !== 'glass') || 'el';
+    }
+    slug = slug.replace(/[^a-zA-Z0-9_-]/g, '_');
+    el.__wgId = 'wg-' + slug + '-' + _elIdx++;
     return el.__wgId;
   }
 
